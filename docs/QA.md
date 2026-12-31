@@ -1,6 +1,7 @@
 # Initial release verification
 
 - Node unit tests: 6 passed.
+- Production dependency audit: 0 known vulnerabilities after upgrading PDF.js to 6.5.438 and adapting loading-task cleanup.
 - Browser smoke tests: all 11 tools passed using generated non-sensitive PDF/image fixtures. The tests inspect real downloads, validate output page counts and selected page order, check rotation metadata and compression size, validate JPG/ZIP signatures, verify previews, and exercise individual and grouped downloads.
 - Responsive checks: 360, 390, 768, 1024 and 1440 pixel viewport widths; all 11 tool pages also checked after processing at 390px. No horizontal overflow or uncaught browser errors observed.
 - Google DESIGN.md CLI v0.5.0: 0 errors / 0 warnings.

@@ -1,6 +1,7 @@
 import {allPages,basename,fit,smallerResult} from './core.mjs';
 const vendorRoot=new URL('../vendor/',import.meta.url);
 let docLib,renderLib;
+const loadingTasks=new WeakMap();
 export async function pdfLib(){
  if(!docLib){docLib=(async()=>{if(!globalThis.PDFLib){await loadScript(new URL('pdf-lib.min.js',vendorRoot).href);}return globalThis.PDFLib;})();}return docLib;
 }
@@ -16,7 +17,8 @@ export async function zipFiles(files){
 }
 export async function renderer(){if(!renderLib){renderLib=import(new URL('pdf.min.mjs',vendorRoot).href).then(lib=>{lib.GlobalWorkerOptions.workerSrc=new URL('pdf.worker.min.mjs',vendorRoot).href;return lib;});}return renderLib;}
 export async function readPdf(bytes){const {PDFDocument}=await pdfLib();return PDFDocument.load(bytes,{ignoreEncryption:false,updateMetadata:false});}
-export async function openRenderer(bytes){const lib=await renderer();return lib.getDocument({data:new Uint8Array(bytes),cMapUrl:new URL('cmaps/',vendorRoot).href,cMapPacked:true,standardFontDataUrl:new URL('standard_fonts/',vendorRoot).href,wasmUrl:new URL('wasm/',vendorRoot).href,isEvalSupported:false,enableXfa:false}).promise;}
+export async function openRenderer(bytes){const lib=await renderer();const task=lib.getDocument({data:new Uint8Array(bytes),cMapUrl:new URL('cmaps/',vendorRoot).href,cMapPacked:true,standardFontDataUrl:new URL('standard_fonts/',vendorRoot).href,wasmUrl:new URL('wasm/',vendorRoot).href,isEvalSupported:false,enableXfa:false});try{const doc=await task.promise;loadingTasks.set(doc,task);return doc;}catch(e){await task.destroy();throw e;}}
+export async function closeRenderer(doc){const task=loadingTasks.get(doc);if(task){loadingTasks.delete(doc);await task.destroy();}}
 export async function renderPage(doc,index,scale=1.5,maxEdge=2600){const page=await doc.getPage(index+1);let vp=page.getViewport({scale});if(Math.max(vp.width,vp.height)>maxEdge)vp=page.getViewport({scale:scale*maxEdge/Math.max(vp.width,vp.height)});const canvas=document.createElement('canvas');canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);const context=canvas.getContext('2d',{alpha:false});await page.render({canvasContext:context,viewport:vp,canvas,background:'#ffffff'}).promise;return {canvas,width:vp.width,height:vp.height};}
 export const canvasBytes=(canvas,mime='image/jpeg',quality=.85)=>new Promise((resolve,reject)=>canvas.toBlob(async blob=>blob?resolve(new Uint8Array(await blob.arrayBuffer())):reject(new Error('Could not encode page image.')),mime,quality));
 const output=(name,bytes,type='application/pdf')=>({name,bytes,type});
@@ -34,7 +36,7 @@ export async function runTool(id,files,opts,report=()=>{}){
    else{const out=await PDFDocument.create();const settings={low:[0.85,.56],balanced:[1.25,.72],high:[1.7,.84]}[opts.quality]||[1.25,.72];for(let i=0;i<doc.numPages;i++){report(i/doc.numPages,`Compressing page ${i+1} of ${doc.numPages}`);const original=await doc.getPage(i+1),vp=original.getViewport({scale:1});const {canvas}=await renderPage(doc,i,settings[0]);const im=await out.embedJpg(await canvasBytes(canvas,'image/jpeg',settings[1]));out.addPage([vp.width,vp.height]).drawImage(im,{x:0,y:0,width:vp.width,height:vp.height});canvas.width=canvas.height=0;}const res=smallerResult(first.bytes,new Uint8Array(await out.save({useObjectStreams:true})));outputs=[output(pdfName(name,'compressed'),res.bytes)];note=res.usedOriginal?'This PDF was already smaller than the recompressed version, so the original is retained.':'Compressed output uses page images. Text selection, forms and links are not preserved.';}
    const actual=outputs[0].bytes.byteLength;const saved=Math.round((1-actual/first.bytes.byteLength)*100);note+=` ${Math.max(0,saved)}% reduction.`;
   }else{const quality=Number(opts.quality)/100;for(let i=0;i<doc.numPages;i++){report(i/doc.numPages,`Rendering page ${i+1} of ${doc.numPages}`);const {canvas}=await renderPage(doc,i,Number(opts.scale));outputs.push(output(`${basename(name)}-page-${i+1}.jpg`,await canvasBytes(canvas,'image/jpeg',quality),'image/jpeg'));canvas.width=canvas.height=0;}}
-  }finally{await doc.destroy();}
+  }finally{await closeRenderer(doc);}
  }else{
   const doc=await readPdf(first.bytes),count=doc.getPageCount(); const indices=opts.indices||allPages(count);
   if(id==='split-pdf'){
